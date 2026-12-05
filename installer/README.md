@@ -78,7 +78,7 @@ The launcher opens on this page the first time it runs. It has eight steps the u
 2. Rest-mode settings (optional).
 3. Sign in to PSN in chiaki-ng.
 4. Register the PS5, automatically or with a PIN.
-5. Set the stream to 60 fps. With HDR on Auto (the default), SmoovPlay switches chiaki-ng to the H.265 HDR codec when Play starts and Windows' HDR is on; it never switches it back.
+5. Set the stream to 60 fps. With HDR on Auto (Settings → HDR; Off by default), SmoovPlay switches chiaki-ng from H.265 to the H.265 HDR codec when Play starts and Windows' HDR is on; it never switches it back.
 6. Black picture? Turn off HDCP (only if needed). If the picture stays black, or the PS5 says the content can't be shown, turn off Enable HDCP (PS5: Settings → System → HDMI), and turn it back on afterwards for video apps like Netflix.
 7. Connect a controller.
 8. Press Play.
@@ -95,7 +95,7 @@ Every step can run again: **Retry** after a failure, or **Repair** in Help later
    * `app\`: run.py, framegen and the RIFE weights.
    * `chiaki\`: chiaki-ng with the frame tap, its licences and the patch source.
    * `SmoovPlay.exe`.
-2. Downloads the Python 3.12.10 embeddable package from python.org, verifies its SHA-256, and sets its `._pth` file to see `Lib\site-packages` and `..\..\app`. It then installs pip with `get-pip.py`.
+2. Downloads the Python 3.12.10 embeddable package from python.org, verifies its SHA-256, and sets its `._pth` file to see `Lib\site-packages` and `..\..\app`. It then installs pip with `get-pip.py`. Every Python it starts runs with `-s` and `PYTHONNOUSERSITE=1`, so the user site-packages of a regular Python 3.12 (`%APPDATA%\Python\Python312`) never joins in: isolated mode alone doesn't leave it out.
 3. Runs `pip install -r app\requirements-runtime.txt` with pinned versions, about 5 GB:
    * Sources: pypi.org, plus download.pytorch.org for CUDA PyTorch and pypi.nvidia.com for TensorRT's wheels.
    * setuptools and wheel go in first, and pip runs with `--no-build-isolation`, because pip's isolated build doesn't work in the embeddable Python.

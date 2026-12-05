@@ -44,6 +44,46 @@ TRT_SPEEDUP = 0.88  # TensorRT's time at full motion detail vs PyTorch's, when i
 # Frame rate and motion detail, best first. 90 fps at full detail beats 120 at half: in testing it looked better.
 OPTIONS = ((120, "full"), (90, "full"), (120, "half"), (90, "half"), (60, "full"), (60, "half"))
 VFG_QUALITIES = ("high", "medium", "low")  # NVIDIA VFG's modes, most careful first
+# Next to the settings file: the last test's times on this graphics card, which Auto motion detail goes by (run.py)
+TIMING_FILE = "card-timing.json"
+
+
+def timing_path(settings_path: Path) -> Path:
+    return Path(settings_path).with_name(TIMING_FILE)
+
+
+def save_timing(settings_path: Path, gpu: str, timing: dict) -> None:
+    """Keeps this test's times (time_rife()'s result) for Auto motion detail. Best effort: a settings folder that
+    can't be written to only means Auto goes by its plain rule."""
+    try:
+        path = timing_path(settings_path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"gpu": gpu, "timing": timing}), encoding="utf-8")
+    except OSError:
+        pass
+
+
+def saved_full_ms(settings_path: Path, gpu: str) -> float | None:
+    """The last test's time at full motion detail on this graphics card, in ms; None if there's none, or it was
+    another card's."""
+    try:
+        saved = json.loads(timing_path(settings_path).read_text(encoding="utf-8"))
+        return float(saved["timing"]["full"]["ms"]) if saved.get("gpu") == gpu else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def auto_scale(w: int, h: int, hz: int, full_ms: float | None = None, share: float = SHARE) -> float:
+    """Auto motion detail for a w x h stream at hz: a quarter for 4K; half at 120 fps, or for a capture bigger than
+    1080p at 90 (on an RTX 4070 Ti SUPER, scripts/benchmark.py); and half where this test's time at full detail
+    (full_ms, at 1080p) doesn't fit a frame at hz on this graphics card, by recommend()'s own rule. Else full."""
+    if h > 1440:
+        return 0.25
+    if hz == 120 or (h > 1080 and hz >= 90):
+        return 0.5
+    if h <= 1080 and full_ms is not None and full_ms > share * 1000 / hz:
+        return 0.5
+    return 1.0
 
 
 @dataclass(frozen=True)
@@ -52,52 +92,33 @@ class Display:
     height: int
     hz: int  # the refresh rate Windows runs it at
     max_hz: int  # the fastest it can run at this resolution
+    name: str = ""
+    hdr: bool = False
+
+
+def _to_display(mon) -> Display | None:
+    if mon is None:
+        return None
+    return Display(mon.width, mon.height, mon.hz, mon.max_hz, name=mon.name, hdr=mon.hdr)
 
 
 def primary_display() -> Display | None:
-    """The main display (where the video window opens), or None if it can't be read (not Windows)."""
+    """The main display (where the video window opens by default), or None if it can't be read (not Windows)."""
     if sys.platform != "win32":
         return None
-    import ctypes
-    from ctypes import wintypes as wt
+    from .displays import resolve_monitor
+    return _to_display(resolve_monitor("primary"))
 
-    class DisplayDevice(ctypes.Structure):
-        _fields_ = [("cb", wt.DWORD), ("DeviceName", wt.WCHAR * 32), ("DeviceString", wt.WCHAR * 128),
-                    ("StateFlags", wt.DWORD), ("DeviceID", wt.WCHAR * 128), ("DeviceKey", wt.WCHAR * 128)]
 
-    class DevMode(ctypes.Structure):
-        _fields_ = [("dmDeviceName", wt.WCHAR * 32), ("dmSpecVersion", wt.WORD), ("dmDriverVersion", wt.WORD),
-                    ("dmSize", wt.WORD), ("dmDriverExtra", wt.WORD), ("dmFields", wt.DWORD),
-                    ("dmPositionX", wt.LONG), ("dmPositionY", wt.LONG), ("dmDisplayOrientation", wt.DWORD),
-                    ("dmDisplayFixedOutput", wt.DWORD), ("dmColor", ctypes.c_short), ("dmDuplex", ctypes.c_short),
-                    ("dmYResolution", ctypes.c_short), ("dmTTOption", ctypes.c_short), ("dmCollate", ctypes.c_short),
-                    ("dmFormName", wt.WCHAR * 32), ("dmLogPixels", wt.WORD), ("dmBitsPerPel", wt.DWORD),
-                    ("dmPelsWidth", wt.DWORD), ("dmPelsHeight", wt.DWORD), ("dmDisplayFlags", wt.DWORD),
-                    ("dmDisplayFrequency", wt.DWORD), ("dmICMMethod", wt.DWORD), ("dmICMIntent", wt.DWORD),
-                    ("dmMediaType", wt.DWORD), ("dmDitherType", wt.DWORD), ("dmReserved1", wt.DWORD),
-                    ("dmReserved2", wt.DWORD), ("dmPanningWidth", wt.DWORD), ("dmPanningHeight", wt.DWORD)]
-
-    u32 = ctypes.windll.user32
-    dd = DisplayDevice(cb=ctypes.sizeof(DisplayDevice))
-    i, name = 0, None
-    while u32.EnumDisplayDevicesW(None, i, ctypes.byref(dd), 0):
-        if dd.StateFlags & 4:  # DISPLAY_DEVICE_PRIMARY_DEVICE
-            name = dd.DeviceName
-            break
-        i += 1
-        dd = DisplayDevice(cb=ctypes.sizeof(DisplayDevice))
-    now = DevMode(dmSize=ctypes.sizeof(DevMode))
-    if not u32.EnumDisplaySettingsW(name, -1, ctypes.byref(now)):  # ENUM_CURRENT_SETTINGS
+def selected_display(monitor: str | None = None) -> Display | None:
+    """The chosen display (from settings `monitor`), falling back to primary_display()."""
+    if not monitor or monitor == "primary":
+        return primary_display()
+    if sys.platform != "win32":
         return None
-    best, m = now.dmDisplayFrequency, 0
-    while True:
-        mode = DevMode(dmSize=ctypes.sizeof(DevMode))
-        if not u32.EnumDisplaySettingsW(name, m, ctypes.byref(mode)):
-            break
-        if (mode.dmPelsWidth, mode.dmPelsHeight) == (now.dmPelsWidth, now.dmPelsHeight):
-            best = max(best, mode.dmDisplayFrequency)
-        m += 1
-    return Display(now.dmPelsWidth, now.dmPelsHeight, now.dmDisplayFrequency, best)
+    from .displays import resolve_monitor
+    picked = _to_display(resolve_monitor(monitor, fallback=False))
+    return picked if picked is not None else primary_display()
 
 
 def nvidia_smi(samples: int = 3) -> dict:
@@ -232,12 +253,10 @@ def _fps(hz: int) -> str:
 
 
 def recommend(current: dict, timing: dict, display: Display | None, *, gpu: str = "", trt: bool = False,
-              vsr: str | None = None, busy: int | None = None, vfg: dict | None = None, vfg_why: str = "",
-              hdr_display: bool = False) -> dict:
+              vsr: str | None = None, busy: int | None = None, vfg: dict | None = None, vfg_why: str = "") -> dict:
     """Settings for this PC. current: the settings now (Settings.values()); timing: time_rife()'s result; vsr: why
     RTX VSR can't be used, or None if it can; busy: how busy the card was before the test (%); vfg: time_vfg()'s
-    result if NVIDIA VFG is set up, else None, with vfg_why saying why; hdr_display: the main display has Windows'
-    HDR on.
+    result if NVIDIA VFG is set up, else None, with vfg_why saying why.
     Returns {"settings": {key: value}, "reasons": {key: text}, "notes": [text]}; only frame generation and picture
     settings are suggested, the rest are left as they are. NVIDIA VFG is suggested when it's set up and keeps up at
     least as high a frame rate as RIFE: setting it up is the user's choice to use it."""
@@ -265,13 +284,10 @@ def recommend(current: dict, timing: dict, display: Display | None, *, gpu: str 
     rife = BY_KEY["model"].default
     vfg_pick = next(((h, q) for h in (120, 90, 60) if h <= top for q in VFG_QUALITIES if vfg_fits(h, q)),
                     None) if vfg else None
-    dml = timing["full"].get("engine") == "dml"
     if vfg_pick is not None and vfg_pick[0] >= hz:
-        _hdr(settings, reasons, current=current, hdr_display=hdr_display, dml=dml)
         return _recommend_vfg(vfg_pick, vfg, hz, settings, reasons, notes, current=current, rate=rate, top=top,
                               share=share, fsr_ms=fsr_ms, speed=speed, pixels=pixels, enlarge=enlarge, vsr=vsr,
                               display=display, busy=busy)
-    _hdr(settings, reasons, current=current, hdr_display=hdr_display, dml=dml)
     if vfg:
         settings["model"] = rife
         reasons["model"] = (f"NVIDIA VFG is set up, but it only keeps up at {_fps(vfg_pick[0])} on this graphics "
@@ -301,7 +317,9 @@ def recommend(current: dict, timing: dict, display: Display | None, *, gpu: str 
         reasons["hz"] = (f"At {_fps(top)} each frame has {1000 / top:.1f} ms, but your graphics card needs {need:.1f} "
                          f"ms for an in-between frame. {_fps(hz)} leaves it enough time.")
 
-    # ---- motion detail (run.py: Auto is half at 120 fps for a stream up to 1440p, full otherwise)
+    # ---- motion detail (auto_scale(): Auto is half at 120 fps for a stream up to 1440p, and where full doesn't fit
+    # by this test's times; full otherwise). Half for that second reason is still saved as Half, not Auto: it holds
+    # if the times file goes.
     auto_motion = "half" if hz == 120 else "full"
     settings["motion"] = "auto" if motion == auto_motion else motion
     if motion == "half" and hz < 120:
@@ -363,16 +381,6 @@ def _recommend_vfg(pick: tuple, vfg: dict, rife_hz: int, settings: dict, reasons
               speed=speed, pixels=pixels, enlarge=enlarge, vsr=vsr, display=display)
     _notes(notes, settings, display=display, hz=hz, rate=rate, share=share, busy=busy)
     return {"settings": settings, "reasons": reasons, "notes": notes}
-
-
-def _hdr(settings: dict, reasons: dict, *, current: dict, hdr_display: bool, dml: bool) -> None:
-    """HDR: Auto, for a player still on Off (the default before Auto). Not without an NVIDIA card, which it needs."""
-    if dml or current.get("hdr") != "off":
-        return
-    settings["hdr"] = "auto"
-    reasons["hdr"] = ("Auto turns HDR on by itself for a PS5 streaming in HDR, and picks chiaki-ng's codec to match: "
-                      + ("this display has Use HDR on in Windows, so the picture stays HDR all the way." if hdr_display
-                         else "this display doesn't have HDR on in Windows, so an HDR stream is fitted to it."))
 
 
 def _upscaler(settings: dict, reasons: dict, *, current: dict, hz: int, left: float, fsr_ms: float, speed: float,
@@ -465,7 +473,7 @@ def detect(current: dict, log: Callable[[str], None] = print, timing: dict | Non
     timing, vfg: use these times instead of timing RIFE and NVIDIA VFG (for testing the launcher without loading the
     graphics card). With timing but no vfg, VFG isn't timed or suggested."""
     log("reading the display")
-    display = primary_display()
+    display = selected_display(current.get("monitor"))
     smi = nvidia_smi()
     log("starting the graphics card")
     import torch
@@ -499,17 +507,9 @@ def detect(current: dict, log: Callable[[str], None] = print, timing: dict | Non
         except Exception as e:  # noqa: BLE001 - a broken VFG install mustn't stop the rest of the test
             vfg_why = f"NVIDIA VFG couldn't start: {str(e)[:160]}"
             log(vfg_why)
-    hdr_display = False  # the main display has Windows' HDR on (HDR output and Auto use it)
-    if sys.platform == "win32":
-        try:
-            from .dxgi_present import display_hdr
-            d = display_hdr()
-            hdr_display = bool(d and d["hdr"])
-        except Exception:  # noqa: BLE001 - can't tell: as without HDR
-            pass
     log("choosing settings")
     result = recommend(current, timing, display, gpu=gpu, trt=trt, vsr=vsr, busy=smi.get("busy"), vfg=vfg,
-                       vfg_why=vfg_why, hdr_display=hdr_display)
+                       vfg_why=vfg_why)
 
     name = gpu.replace("NVIDIA ", "").replace("GeForce ", "")
     engines = {"trt": "TensorRT", "torch": "PyTorch", "dml": "DirectML (Experimental)"}
@@ -521,8 +521,11 @@ def detect(current: dict, log: Callable[[str], None] = print, timing: dict | Non
          "detail": f"Full motion detail, {engines[full['engine']]}{' (estimated)' if full['estimated'] else ''}. "
                    f"Half: {half['ms']:.1f} ms, {engines[half['engine']]}."},
         {"label": "Display", "value": f"{display.width}×{display.height} at {display.hz} Hz" if display else "Unknown",
-         "detail": "; ".join(x for x in (f"Can run at {display.max_hz} Hz" if display and display.max_hz > display.hz + 5
-                                         else "", "HDR on in Windows" if hdr_display else "") if x)},
+         "detail": " · ".join(x for x in (
+             display.name if display else "",
+             "HDR on" if display and display.hdr else "",
+             f"Can run at {display.max_hz} Hz" if display and display.max_hz > display.hz + 5 else "",
+         ) if x)},
         {"label": "TensorRT", "value": "NVIDIA cards only" if dml_mode else "Installed" if trt else "Not installed",
          "detail": ""},
         {"label": "RTX VSR", "value": "NVIDIA cards only" if dml_mode else "Ready" if vsr is None else "Not set up",
@@ -546,6 +549,7 @@ def detect(current: dict, log: Callable[[str], None] = print, timing: dict | Non
     result["timing"] = timing
     result["vfg_timing"] = vfg
     result["busy"] = smi.get("busy")
+    result["gpu"] = gpu
     return result
 
 
@@ -577,6 +581,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[detect] ERROR: {e}", flush=True)
         return 2
     print(PREFIX + json.dumps(result), flush=True)  # ASCII (\u escapes), whatever the console's code page
+    if timing is None and (result.get("busy") or 0) < 30:  # measured here, and not slowed by something else running
+        save_timing(a.settings, result["gpu"], result["timing"])
     if a.apply and a.if_new and (result.get("busy") or 0) >= 30:
         # Setup: suggestions from a busy card would be too low, and nobody is looking at them. The defaults stay.
         print(f"[detect] the graphics card was {result['busy']}% busy, so nothing was saved", flush=True)

@@ -6,14 +6,15 @@ settings, as text: codec_local_ps5 and codec_remote_ps5 (a PS5 at home, and over
 stream, whether chiaki-ng is open or not. run.py calls match_codec() before it waits for chiaki-ng, which the
 launcher starts only then.
 
-  Auto      H.265 HDR when the main display has Windows' HDR on and the card is NVIDIA's (SmoovPlay's HDR needs CUDA):
-            an HDR stream then gets HDR output.
+  Auto      H.265 HDR when the display SmoovPlay plays on has Windows' HDR on and the card is NVIDIA's (SmoovPlay's
+            HDR needs CUDA): an HDR stream then gets HDR output. H.264 is left alone: a player who picked it chose
+            it on purpose.
   On        (shown in SDR, or HDR output) H.265 HDR, on an NVIDIA card.
   Off       chiaki-ng's codec is left as the player set it.
 It only ever switches to H.265 HDR, never back: SmoovPlay fits an HDR stream to a display without HDR anyway, and
 chiaki-ng's settings are shared with any separate chiaki-ng install, so switching back could undo a choice made there
-on purpose. H.264 is changed only to turn HDR on, which needs H.265. FRAMEGEN_CHIAKI_CODEC=0 leaves chiaki-ng's
-settings alone.
+on purpose. With On, H.264 is changed too, as HDR needs H.265. FRAMEGEN_CHIAKI_CODEC=0 leaves chiaki-ng's settings
+alone.
 """
 from __future__ import annotations
 
@@ -28,27 +29,30 @@ LABELS = {"h264": "H.264", "h265": "H.265", "h265_hdr": "H.265 HDR"}
 
 def wanted(hdr_setting: str, current: str | None, hdr_display: bool, nvidia: bool) -> str | None:
     """The PS5 codec chiaki-ng should switch to, or None to leave `current` as it is (None: not set, so H.265)."""
+    if hdr_setting == "auto" and current == "h264":
+        return None
     if hdr_setting != "off" and nvidia and (hdr_setting in ("sdr", "hdr10") or hdr_display):
         return HDR if (current or PLAIN) != HDR else None
     return None
 
 
-def _hdr_display() -> bool:
+def _hdr_display(device: str | None = None) -> bool:
     try:
         from .dxgi_present import display_hdr
-        d = display_hdr()
+        d = display_hdr(device=device)
         return bool(d and d["hdr"])
     except Exception:  # noqa: BLE001 - unknown: as without HDR
         return False
 
 
-def match_codec(hdr_setting: str, nvidia: bool, key: str = KEY) -> str | None:
+def match_codec(hdr_setting: str, nvidia: bool, key: str = KEY, device: str | None = None) -> str | None:
     """Sets chiaki-ng's PS5 codec for SmoovPlay's HDR setting (see the module docstring), and says so. Returns the
     codec it set, or None if nothing changed. key: the registry key (tests use their own); it's only made (when
-    chiaki-ng hasn't run yet) if there's something to write."""
+    chiaki-ng hasn't run yet) if there's something to write. device: the display SmoovPlay plays on (a GDI name,
+    "\\\\.\\DISPLAY1"), else the main one."""
     if sys.platform != "win32" or os.environ.get("FRAMEGEN_CHIAKI_CODEC", "") == "0" or hdr_setting == "off":
         return None
-    hdr_display = nvidia and hdr_setting == "auto" and _hdr_display()
+    hdr_display = nvidia and hdr_setting == "auto" and _hdr_display(device)
     import winreg
     current: dict[str, str | None] = {name: None for name in NAMES}
     try:

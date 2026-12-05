@@ -431,6 +431,8 @@ class Pipeline:
         delay_test, test_mark = None, 0  # the delay test while it runs, and where its stretch of real_delay_ms starts
         # A 40-60 fps game: its frames' own timing, and evenly spaced frames from it (FrameTimeline). in_slot: which
         # frame (TimedFrame.id) is in each of the interpolator's two slots; timed frames go in only when needed.
+        # Both start afresh when interpolation is toggled: a new timeline numbers its frames from 0 again, so a
+        # slot still holding an old id could pass for a new frame and pair it with a picture from before.
         timeline, timed, in_slot = FrameTimeline(), False, [-1, -1]
         # A 30 fps game dipping below 30 (Dip smoothing): its frames timed as they arrive, on the same
         # timeline. dipping: the setting is on and DipWatch says the game is dipping now.
@@ -541,6 +543,7 @@ class Pipeline:
                     st.simulated += 1
                 if settings.interp != enabled:
                     enabled, sched, quarter_due, ov_next = settings.interp, CadenceScheduler(), False, 0.0
+                    timeline, in_slot = FrameTimeline(), [-1, -1]  # afresh too: its frames are from before
                     print(f"[pipeline] interpolation {'ON' if enabled else 'OFF'}")
                 if settings.steady_hud != steady:
                     steady = settings.steady_hud
@@ -670,8 +673,11 @@ class Pipeline:
                 timeline.set_at_arrival(dipping)
                 added = timeline.tick(is_new, is_cut, tick.frame, tick.t_arrival)
                 was_timed = timed
-                timed = dipping or (timeline.uneven and sink is not None and gt_fn is None
-                                    and (settings is None or getattr(settings, "even_out", True)))
+                # Not before the timeline has a frame: interpolation turned on at a repeat tick, while the game was
+                # already dipping, asked place() for frames it didn't have (and the timeline was never fed while
+                # interpolation was off, so it held frames from before; it starts afresh at the toggle now).
+                timed = bool(timeline.frames) and (dipping or (timeline.uneven and sink is not None and gt_fn is None
+                                                               and (settings is None or getattr(settings, "even_out", True))))
                 if timed != was_timed:
                     if timed and dipping:
                         unshown = None
@@ -849,6 +855,7 @@ class Pipeline:
                     else:
                         enabled = not enabled
                         sched = CadenceScheduler()
+                        timeline, in_slot = FrameTimeline(), [-1, -1]  # afresh too: its frames are from before
                         print(f"[pipeline] interpolation {'ON' if enabled else 'OFF'}")
 
         st.wall_s = time.perf_counter() - t_start

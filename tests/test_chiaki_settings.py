@@ -12,7 +12,8 @@ from framegen.chiaki_settings import HDR, wanted
 def test_auto_turns_hdr_on_with_an_hdr_display():
     assert wanted("auto", None, hdr_display=True, nvidia=True) == HDR  # not set yet: chiaki-ng's default, H.265
     assert wanted("auto", "h265", hdr_display=True, nvidia=True) == HDR
-    assert wanted("auto", "h264", hdr_display=True, nvidia=True) == HDR  # HDR needs H.265
+    assert wanted("auto", "h264", hdr_display=True, nvidia=True) is None  # a player who picked H.264 meant it
+    assert wanted("hdr10", "h264", hdr_display=True, nvidia=True) == HDR  # On: HDR needs H.265
     assert wanted("auto", HDR, hdr_display=True, nvidia=True) is None  # already
 
 
@@ -67,14 +68,14 @@ def _read(path):
 def test_match_codec_writes_both_codecs_as_text(key, monkeypatch, capsys):
     import winreg
     monkeypatch.delenv("FRAMEGEN_CHIAKI_CODEC", raising=False)
-    monkeypatch.setattr(cs, "_hdr_display", lambda: True)
+    monkeypatch.setattr(cs, "_hdr_display", lambda device=None: True)
     assert cs.match_codec("auto", nvidia=True, key=key) == HDR
     assert _read(key) == {n: (HDR, winreg.REG_SZ) for n in cs.NAMES}
     out = capsys.readouterr().out
     assert "set to H.265 HDR (was H.265), as this display has Windows' HDR on" in out
     assert cs.match_codec("auto", nvidia=True, key=key) is None  # already: nothing said
     assert capsys.readouterr().out == ""
-    monkeypatch.setattr(cs, "_hdr_display", lambda: False)  # Windows' HDR turned off since
+    monkeypatch.setattr(cs, "_hdr_display", lambda device=None: False)  # Windows' HDR turned off since
     assert cs.match_codec("auto", nvidia=True, key=key) is None
     assert _read(key) == {n: (HDR, winreg.REG_SZ) for n in cs.NAMES}  # never switched back
     assert capsys.readouterr().out == ""
@@ -83,20 +84,22 @@ def test_match_codec_writes_both_codecs_as_text(key, monkeypatch, capsys):
 def test_match_codec_leaves_other_values_and_makes_no_key_for_nothing(key, monkeypatch):
     import winreg
     monkeypatch.delenv("FRAMEGEN_CHIAKI_CODEC", raising=False)
-    monkeypatch.setattr(cs, "_hdr_display", lambda: False)
+    monkeypatch.setattr(cs, "_hdr_display", lambda device=None: False)
     assert cs.match_codec("auto", nvidia=True, key=key) is None  # nothing to write
     with pytest.raises(FileNotFoundError):  # so chiaki-ng's key isn't made before chiaki-ng ever ran
         winreg.OpenKey(winreg.HKEY_CURRENT_USER, key)
     with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, key, 0, winreg.KEY_WRITE) as k:  # a separate install's choice
         winreg.SetValueEx(k, "codec_local_ps5", 0, winreg.REG_SZ, "h264")
         winreg.SetValueEx(k, "codec_remote_ps5", 0, winreg.REG_SZ, HDR)
-    monkeypatch.setattr(cs, "_hdr_display", lambda: True)
-    assert cs.match_codec("auto", nvidia=True, key=key) == HDR
-    assert _read(key) == {n: (HDR, winreg.REG_SZ) for n in cs.NAMES}  # only H.264 changed (HDR needs H.265)
+    monkeypatch.setattr(cs, "_hdr_display", lambda device=None: True)
+    assert cs.match_codec("auto", nvidia=True, key=key) is None  # Auto leaves H.264 alone
+    assert _read(key)["codec_local_ps5"] == ("h264", winreg.REG_SZ)
+    assert cs.match_codec("hdr10", nvidia=True, key=key) == HDR  # On changes it: HDR needs H.265
+    assert _read(key) == {n: (HDR, winreg.REG_SZ) for n in cs.NAMES}
 
 
 def test_match_codec_off_and_opt_out_touch_nothing(key, monkeypatch):
-    monkeypatch.setattr(cs, "_hdr_display", lambda: True)
+    monkeypatch.setattr(cs, "_hdr_display", lambda device=None: True)
     assert cs.match_codec("off", nvidia=True, key=key) is None
     monkeypatch.setenv("FRAMEGEN_CHIAKI_CODEC", "0")
     assert cs.match_codec("auto", nvidia=True, key=key) is None

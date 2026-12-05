@@ -12,6 +12,7 @@ and how to get it, see the [README](../../README.md).
 | [`run.py`](../run.py) | Command-line entry point. |
 | [`chiaki_tap/`](../chiaki_tap/) | The patch that adds a frame tap to chiaki-ng, and how to build it. |
 | [`docs/frame-tap.md`](frame-tap.md) | The frame tap's format, so any app can send its frames to SmoovPlay (Experimental), with a small C writer to start from. |
+| [`docs/macos.md`](macos.md), [`docs/linux.md`](linux.md) | macOS benchmarks, and PS5 Remote Play on Linux. Experimental and community-run: we don't test or support them ourselves. |
 | [`installer/`](../installer/) | `SmoovPlay-Setup.exe` and the SmoovPlay launcher, in C# and WPF. |
 | [`native/rtxvsr/`](../native/rtxvsr/) | Optional wrapper around NVIDIA's RTX Video SDK. |
 | [`scripts/`](../scripts/) | Benchmarks, a model check and a fake chiaki-ng stream for testing without a PS5. |
@@ -78,10 +79,11 @@ Any 60 fps gameplay recording works for testing; the examples use `testdata\clip
 mode can be tried without a console.
 
 **HDR** (Experimental: [`framegen/hdr.py`](../framegen/hdr.py), setting `hdr`, `--hdr auto|off|sdr|hdr10`) only changes anything for a
-chiaki-ng stream in HDR (codec H.265 HDR: 10-bit HEVC, PQ, BT.2020) with the setting on. `auto` (the default) is
-`hdr10` on a display with Windows' HDR on and `sdr` on any other, and before chiaki-ng starts,
-[`framegen/chiaki_settings.py`](../framegen/chiaki_settings.py) switches its PS5 codec in the registry to H.265 HDR
-with Windows' HDR on (and always with `sdr` or `hdr10`). It never switches it back, as chiaki-ng's settings are shared
+chiaki-ng stream in HDR (codec H.265 HDR: 10-bit HEVC, PQ, BT.2020) with the setting on (`off` is the default).
+`auto` is `hdr10` on a display with Windows' HDR on and `sdr` on any other, and before chiaki-ng starts,
+[`framegen/chiaki_settings.py`](../framegen/chiaki_settings.py) switches its PS5 codec in the registry from H.265 to
+H.265 HDR with Windows' HDR on on the display SmoovPlay plays on (`sdr` and `hdr10` from H.264 too). It never
+switches it back, as chiaki-ng's settings are shared
 with any separate install; `off` leaves it alone (`FRAMEGEN_CHIAKI_CODEC=0` too). HDR output is greyed out without Windows' HDR on (`settings.system_limits`). `sdr` tone-maps it to 8-bit
 SDR as it's decoded (BT.2390 roll-off, SDR white at 203 nits), so everything after that is unchanged. `hdr10` keeps
 the frames HDR10 as half floats through RIFE and FSR 1 into a 10-bit DXGI swap chain in HDR10's colour space; it
@@ -121,12 +123,15 @@ dropdown has a line on when to pick it.
 and upscaler for this PC, with the reason for each; **Apply** sets them. It takes about 10 seconds:
 
 - It times RIFE on a 1080p frame, at full and half motion detail, with the engine Auto would use.
-- It reads the main display's refresh rate and resolution, and checks for TensorRT and RTX VSR.
+- It reads the chosen display's refresh rate and resolution (from the Monitor setting, or the main display by default), and checks for TensorRT and RTX VSR.
 - It picks the fastest frame rate the display can show where an in-between frame fits in 90% of a display tick.
   That margin is calibrated from live tests on an RTX 4070 Ti SUPER. 90 fps at full detail is preferred over 120 at
   half, as in testing.
 - It notes anything worth fixing: a display Windows runs below its top rate, a graphics card busy with something
   else, or a frame rate that needs G-Sync or FreeSync for even motion.
+- It keeps its times next to the settings file (`card-timing.json`, with the card's name). Auto motion detail goes
+  by them: for a stream up to 1080p, it's half wherever full doesn't fit 90% of a tick on that card (an RTX 2080 Ti
+  at 60 fps, for one). The times aren't kept if the card was busy, or if they came from `--timing`.
 
 Setup runs it on a new install (`python -m framegen.prepare` → `python -m framegen.autodetect --apply --if-new`),
 and doesn't save if the card is busy. The logic is `recommend()` in `framegen/autodetect.py`; the tests try it on
@@ -139,8 +144,9 @@ made-up PCs.
 | Even out 40-60 fps | On / Off (Experimental: even motion for games between 30 and 60 fps) | live |
 | Dip smoothing | Off / On (Experimental: a 30 fps game's dips become a brief slow-down) | live |
 | Upscaler | AMD FSR 1 / NVIDIA RTX VSR / Bilinear (others may come later) | live |
-| FSR sharpening | Max … Minimal | live |
+| Sharpening | Off / Minimal … Max (AMD RCAS after any upscaler, or none; a level carried over from FSR sharpening applies only while FSR 1 enlarges until it's changed) | live |
 | RTX VSR quality | Low / Medium / High / Ultra (Experimental: RTX VSR comes with NVIDIA VFG's download) | live |
+| Monitor | Main display / each connected display (shown with more than one display) | next Play |
 | Stats overlay, Fullscreen, VSync | On / Off | live |
 | Stats overlay style | Minimal (frames on screen, the game's rate, the delay, a keeping-up dot) / Detailed | live |
 | Stats overlay position, size | Top left / Top right / Bottom left / Bottom right; Small (out of the HUD's way) / Medium / Large | live |
@@ -198,9 +204,10 @@ draws looks on the sample pictures (`framegen/samples`) with the video window's 
 (about a millisecond a picture; NumPy without OpenGL), one JSON request per line on stdin.
 `python -m framegen.looks preview LOOK IN.png OUT.png` puts a look (an id or a code) on a picture.
 
-Command-line flags (`--hz`, `--scaler`, `--fsr-sharpness`, `--vsr-quality`, `--engine`/`--trt`, `--off`,
-`--vsync`, `--fullscreen`, `--minimize-chiaki`, `--steady-hud`, `--present gl|dxgi`, `--test-mode`, `--model vfg`
-with `--vfg-quality`) override the saved settings for one run without saving them;
+Command-line flags (`--hz`, `--scaler`, `--sharpening`, `--vsr-quality`, `--engine`/`--trt`, `--off`,
+`--vsync`, `--fullscreen`, `--monitor`, `--minimize-chiaki`, `--steady-hud`, `--present gl|dxgi`, `--test-mode`,
+`--model vfg` with
+`--vfg-quality`) override the saved settings for one run without saving them;
 `--settings none` starts from defaults and saves nothing. `--model 4.25.lite|4.25|4.26` tries another RIFE
 version for testing; those aren't offered in the menus until they're tested for real-time play and setup prepares
 them.
@@ -251,6 +258,11 @@ When the window is bigger than the frame (fullscreen on a 1440p monitor, say), i
     picks it when NVIDIA's package is there too.
 
 The overlay names the scaler in use, and the GPU time per frame is printed on exit.
+
+Where no upscaler runs (the window is the frame's size or smaller, or Bilinear), and for the menu and messages,
+the frame is copied with `glBlitFramebuffer`. A driver that refuses that (an AMD one did, on the first frame) gets
+the same copy drawn by a shader from then on, said once in the log (`framegen/glblit.py`). `FRAMEGEN_BLIT=shader`
+uses the shader from the start, to try that path on any card.
 </details>
 
 <details>
@@ -364,13 +376,14 @@ Timing from a recorded clip, not a live stream, paced at 60 Hz with the OpenGL w
   frames before it are shown. When the graphics card falls behind for a moment, SmoovPlay drops to 60 fps rather
   than add delay.
 - **1080p.** Remote Play arrives at 1080p, so the picture is a little softer than HDMI straight from the console.
-- **HDR** (*Experimental*, Settings → HDR, **Auto** by default). With **Use HDR** on in Windows' display settings,
-  Auto picks chiaki-ng's H.265 HDR codec and keeps a PS5's HDR all the way to your monitor, with Looks and RTX VSR
-  off. Turn on HDR on the PS5 too (Settings → Screen and Video → Video Output → HDR). On a display without HDR, an
-  HDR stream is fitted to it, and chiaki-ng's codec is left as it is. **On, shown in SDR** always fits HDR to the
-  monitor, and **Off** leaves HDR and chiaki-ng's codec alone. A contributor has played a real PS5 HDR stream on an
-  HDR monitor, and since 0.3.2 fullscreen keeps Windows' HDR on instead of switching the display to SDR. Instant
-  replay clips are saved in SDR either way.
+- **HDR** (*Experimental*, Settings → HDR, **Off** by default). **Auto** turns it on by itself: with **Use HDR** on
+  in Windows' display settings, it switches chiaki-ng from H.265 to its H.265 HDR codec (H.264 is left alone) and
+  keeps a PS5's HDR all the way to your monitor, with Looks and RTX VSR off. Turn on HDR on the PS5 too (Settings →
+  Screen and Video → Video Output → HDR). On a display without HDR, an HDR stream is fitted to it, and chiaki-ng's
+  codec is left as it is. **On, shown in SDR** always fits HDR to the monitor. **Off** leaves HDR and chiaki-ng's
+  codec alone: if Auto or On set it to H.265 HDR, pick another codec in chiaki-ng, or the picture looks washed out.
+  A contributor has played a real PS5 HDR stream on an HDR monitor, and since 0.3.2 fullscreen keeps Windows' HDR on
+  instead of switching the display to SDR. Instant replay clips are saved in SDR either way.
 - **Some wobble.** HUD text over fast motion, very fast camera turns and thin objects crossing each other can wobble
   a little. Press **I** in the video window to compare with frame generation off.
 - **Sound and picture stay in step.** chiaki-ng plays the sound, and SmoovPlay tells it to hold the sound back
