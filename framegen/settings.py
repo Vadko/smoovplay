@@ -233,9 +233,9 @@ SPECS: tuple[Spec, ...] = (
                 "hdr10": "Keeps it HDR on an HDR display, with Use HDR on in Windows' display settings. Tried "
                          "with a real PS5 on an HDR monitor."},
          help="Experimental. Auto picks chiaki-ng's H.265 HDR codec (not over H.264) when your display has Use HDR "
-              "on in Windows, and keeps the PS5's HDR all the way to it; on any other display an HDR stream is "
-              "fitted to it. On always asks for HDR. Off leaves chiaki-ng's codec as it is, H.265 HDR included. "
-              "Tried with a real PS5 on an HDR monitor. Applies the next time you press Play.",
+              "on in Windows, and keeps the PS5's HDR all the way to it, or fits it to any other display; an Elgato "
+              "HD60 X capture card is read in 10 bits. On always asks for HDR. Off leaves chiaki-ng's codec as it "
+              "is, H.265 HDR included. Applies the next time you press Play.",
          impact={"picture": "An HDR stream's true colours, instead of a washed-out picture.",
                  "speed": "About 0.7 ms of graphics card time for each frame from the game."}),
     # run.py asks the card for this size (framegen/capture.py pick_mode: else the largest it has under it). Every new
